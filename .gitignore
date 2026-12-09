@@ -1,0 +1,5 @@
+bin/
+/ethgate
+/ethgate-cli
+*.out
+.env
