@@ -179,8 +179,8 @@ func TestValidateRequests(t *testing.T) {
 				}
 				return
 			}
-			var rpcError *rpc.RPCError
-			if !errors.As(err, &rpcError) || rpcError.Code != tc.wantErrCode {
+
+			if rpcErr, ok := errors.AsType[*rpc.RPCError](err); !ok || rpcErr.Code != tc.wantErrCode {
 				t.Fatalf("got %v, want code %d", err, tc.wantErrCode)
 			}
 		})
@@ -198,5 +198,145 @@ func TestRPCError_Error(t *testing.T) {
 	got := e.Error()
 	if got != want {
 		t.Fatalf(`got %q, want %q`, got, want)
+	}
+}
+
+func TestStatusText(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		code int
+		want string
+	}{
+		"Parse error": {
+			code: rpc.CodeParseError,
+			want: "Parse error",
+		},
+		"Invalid Request": {
+			code: rpc.CodeInvalidRequest,
+			want: "Invalid Request",
+		},
+		"Method not found": {
+			code: rpc.CodeMethodNotFound,
+			want: "Method not found",
+		},
+		"Invalid params": {
+			code: rpc.CodeInvalidParams,
+			want: "Invalid params",
+		},
+		"Internal error": {
+			code: rpc.CodeInternalError,
+			want: "Internal error",
+		},
+		"Upstream unavailable": {
+			code: rpc.CodeUpstreamUnavailable,
+			want: "Upstream unavailable",
+		},
+		"Server error bottom": {
+			code: -32099,
+			want: "Server error",
+		},
+		"Server error top": {
+			code: -32001,
+			want: "Server error",
+		},
+		"Below parse error": {
+			code: -32701,
+			want: "",
+		},
+		"Below internal error": {
+			code: -32604,
+			want: "",
+		},
+		"Above invalid request": {
+			code: -32599,
+			want: "",
+		},
+		"Below server error range": {
+			code: -32100,
+			want: "",
+		},
+		"Above server error range": {
+			code: -31999,
+			want: "",
+		},
+		"Zero code": {
+			code: 0,
+			want: "",
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got := rpc.StatusText(tc.code)
+			if got != tc.want {
+				t.Fatalf("StatusText(%d) = %q, want %q", tc.code, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestIsValidID(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		id   json.RawMessage
+		want bool
+	}{
+		"Number ID": {
+			id:   json.RawMessage("1"),
+			want: true,
+		},
+		"String ID": {
+			id:   json.RawMessage(`"abc"`),
+			want: true,
+		},
+		"Null ID": {
+			id:   json.RawMessage("null"),
+			want: true,
+		},
+		"Whitespace-padded ID": {
+			id:   json.RawMessage(" 42 "),
+			want: true,
+		},
+		"Nil ID": {
+			id:   nil,
+			want: false,
+		},
+		"Empty ID": {
+			id:   json.RawMessage(""),
+			want: false,
+		},
+		"Whitespace-only ID": {
+			id:   json.RawMessage("   "),
+			want: false,
+		},
+		"Object ID": {
+			id:   json.RawMessage("{}"),
+			want: false,
+		},
+		"Array ID": {
+			id:   json.RawMessage("[]"),
+			want: false,
+		},
+		"Boolean true ID": {
+			id:   json.RawMessage("true"),
+			want: false,
+		},
+		"Boolean false ID": {
+			id:   json.RawMessage("false"),
+			want: false,
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got := rpc.IsValidID(tc.id)
+			if got != tc.want {
+				t.Fatalf("IsValidID(%q) = %v, want %v", tc.id, got, tc.want)
+			}
+		})
 	}
 }
