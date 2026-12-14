@@ -2,6 +2,7 @@ package rpc
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"strings"
 )
@@ -17,6 +18,29 @@ const (
 	// CodeUpstreamUnavailable is returned by ethgate when no healthy upstream can serve the request.
 	CodeUpstreamUnavailable = -32000
 )
+
+// StatusText returns the standard JSON-RPC 2.0 error message for code, or an empty string if unknown.
+func StatusText(code int) string {
+	switch code {
+	case CodeParseError:
+		return "Parse error"
+	case CodeInvalidRequest:
+		return "Invalid Request"
+	case CodeMethodNotFound:
+		return "Method not found"
+	case CodeInvalidParams:
+		return "Invalid params"
+	case CodeInternalError:
+		return "Internal error"
+	case CodeUpstreamUnavailable:
+		return "Upstream unavailable"
+	default:
+		if code <= -32000 && code >= -32099 {
+			return "Server error"
+		}
+		return ""
+	}
+}
 
 // Error implements the standard error interface.
 func (e *RPCError) Error() string {
@@ -35,12 +59,8 @@ func (r *Request) Validate() error {
 		return &RPCError{Code: CodeInvalidRequest, Message: "reserved method prefix"}
 	}
 
-	id := bytes.TrimSpace(r.ID)
-	if len(id) == 0 {
-		return &RPCError{Code: CodeInvalidRequest, Message: "missing id: notifications are not supported"}
-	}
-	if id[0] == '{' || id[0] == '[' || id[0] == 't' || id[0] == 'f' {
-		return &RPCError{Code: CodeInvalidRequest, Message: "invalid id type"}
+	if msg := validateID(r.ID); msg != "" {
+		return &RPCError{Code: CodeInvalidRequest, Message: msg}
 	}
 
 	params := bytes.TrimSpace(r.Params)
@@ -49,4 +69,22 @@ func (r *Request) Validate() error {
 	}
 
 	return nil
+}
+
+// IsValidID reports whether id is a non-empty, valid JSON-RPC 2.0 request ID.
+func IsValidID(id json.RawMessage) bool {
+	return validateID(id) == ""
+}
+
+// validateID checks whether id is a valid JSON-RPC 2.0 request ID and returns
+// an error message if invalid, or an empty string if valid.
+func validateID(id json.RawMessage) string {
+	id = bytes.TrimSpace(id)
+	if len(id) == 0 {
+		return "missing id: notifications are not supported"
+	}
+	if id[0] == '{' || id[0] == '[' || id[0] == 't' || id[0] == 'f' {
+		return "invalid id type"
+	}
+	return ""
 }
