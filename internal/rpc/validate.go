@@ -3,6 +3,7 @@ package rpc
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -71,17 +72,40 @@ func (r *Request) Validate() error {
 	return nil
 }
 
-// IsValidID reports whether id is a non-empty, valid JSON-RPC 2.0 request ID.
+// Validate checks that the response conforms to the JSON-RPC 2.0 envelope rules.
+func (r *Response) Validate() error {
+	if r.JSONRPC != "2.0" {
+		return errors.New("invalid jsonrpc version")
+	}
+
+	if msg := validateID(r.ID); msg != "" {
+		return errors.New(msg)
+	}
+
+	hasRes := len(bytes.TrimSpace(r.Result)) > 0
+	hasErr := r.Error != nil
+	if !hasRes && !hasErr {
+		return errors.New("response missing both result and error")
+	}
+
+	if hasRes && hasErr {
+		return errors.New("response contains both result and error")
+	}
+
+	return nil
+}
+
+// IsValidID reports whether id is a non-empty, valid JSON-RPC 2.0 request/response ID.
 func IsValidID(id json.RawMessage) bool {
 	return validateID(id) == ""
 }
 
-// validateID checks whether id is a valid JSON-RPC 2.0 request ID and returns
+// validateID checks whether id is a valid JSON-RPC 2.0 request/response ID and returns
 // an error message if invalid, or an empty string if valid.
 func validateID(id json.RawMessage) string {
 	id = bytes.TrimSpace(id)
 	if len(id) == 0 {
-		return "missing id: notifications are not supported"
+		return "missing id"
 	}
 	if id[0] == '{' || id[0] == '[' || id[0] == 't' || id[0] == 'f' {
 		return "invalid id type"

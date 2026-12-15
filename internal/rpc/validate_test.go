@@ -3,6 +3,7 @@ package rpc_test
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/bitsarebits/ethgate/internal/rpc"
@@ -182,6 +183,162 @@ func TestValidateRequests(t *testing.T) {
 
 			if rpcErr, ok := errors.AsType[*rpc.RPCError](err); !ok || rpcErr.Code != tc.wantErrCode {
 				t.Fatalf("got %v, want code %d", err, tc.wantErrCode)
+			}
+		})
+	}
+}
+
+func TestValidateResponse(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		resp       rpc.Response
+		wantErrMsg string
+	}{
+		"Wrong jsonrpc version": {
+			resp: rpc.Response{
+				JSONRPC: "1.7",
+				Result:  json.RawMessage(`"MockResult"`),
+				Error:   nil,
+				ID:      json.RawMessage("1"),
+			},
+			wantErrMsg: "jsonrpc",
+		},
+		"Missing jsonrpc version": {
+			resp: rpc.Response{
+				Result: json.RawMessage(`"MockResult"`),
+				Error:  nil,
+				ID:     json.RawMessage("1"),
+			},
+			wantErrMsg: "jsonrpc",
+		},
+		"Missing ID": {
+			resp: rpc.Response{
+				JSONRPC: "2.0",
+				Result:  json.RawMessage(`"MockResult"`),
+				Error:   nil,
+			},
+			wantErrMsg: "id",
+		},
+		"Blank ID": {
+			resp: rpc.Response{
+				JSONRPC: "2.0",
+				Result:  json.RawMessage(`"MockResult"`),
+				Error:   nil,
+				ID:      json.RawMessage("  "),
+			},
+			wantErrMsg: "id",
+		},
+		"Disallowed ID type \"{}\"": {
+			resp: rpc.Response{
+				JSONRPC: "2.0",
+				Result:  json.RawMessage(`"MockResult"`),
+				Error:   nil,
+				ID:      json.RawMessage("{}"),
+			},
+			wantErrMsg: "id",
+		},
+		"Disallowed ID type \"[]\"": {
+			resp: rpc.Response{
+				JSONRPC: "2.0",
+				Result:  json.RawMessage(`"MockResult"`),
+				Error:   nil,
+				ID:      json.RawMessage("[]"),
+			},
+			wantErrMsg: "id",
+		},
+		"Disallowed ID type \"true\"": {
+			resp: rpc.Response{
+				JSONRPC: "2.0",
+				Result:  json.RawMessage(`"MockResult"`),
+				Error:   nil,
+				ID:      json.RawMessage("true"),
+			},
+			wantErrMsg: "id",
+		},
+		"Disallowed ID type \"false\"": {
+			resp: rpc.Response{
+				JSONRPC: "2.0",
+				Result:  json.RawMessage(`"MockResult"`),
+				Error:   nil,
+				ID:      json.RawMessage("false"),
+			},
+			wantErrMsg: "id",
+		},
+		"Neither Result nor Error set": {
+			resp: rpc.Response{
+				JSONRPC: "2.0",
+				ID:      json.RawMessage("1"),
+			},
+			wantErrMsg: "missing both",
+		},
+		"both Result and Error set": {
+			resp: rpc.Response{
+				JSONRPC: "2.0",
+				Result:  json.RawMessage(`"MockResult"`),
+				Error: &rpc.RPCError{
+					Code:    rpc.CodeUpstreamUnavailable,
+					Message: "MockError",
+				},
+				ID: json.RawMessage("1"),
+			},
+			wantErrMsg: "contains both",
+		},
+		"Valid Result": {
+			resp: rpc.Response{
+				JSONRPC: "2.0",
+				Result:  json.RawMessage(`"MockResult"`),
+				Error:   nil,
+				ID:      json.RawMessage("1"),
+			},
+			wantErrMsg: "",
+		},
+		"Valid Error": {
+			resp: rpc.Response{
+				JSONRPC: "2.0",
+				Result:  nil,
+				Error: &rpc.RPCError{
+					Code:    rpc.CodeUpstreamUnavailable,
+					Message: "MockError",
+				},
+				ID: json.RawMessage("1"),
+			},
+			wantErrMsg: "",
+		},
+		"Valid null result": {
+			resp: rpc.Response{
+				JSONRPC: "2.0",
+				Result:  json.RawMessage("null"),
+				Error:   nil,
+				ID:      json.RawMessage("1"),
+			},
+			wantErrMsg: "",
+		},
+		"Whitespace-only Result and nil Error": {
+			resp: rpc.Response{
+				JSONRPC: "2.0",
+				Result:  json.RawMessage("  "),
+				Error:   nil,
+				ID:      json.RawMessage("1"),
+			},
+			wantErrMsg: "missing both",
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			err := tc.resp.Validate()
+			if err == nil && tc.wantErrMsg != "" {
+				t.Fatalf("Error should contain %q but it's nil", tc.wantErrMsg)
+			}
+
+			if tc.wantErrMsg == "" && err != nil {
+				t.Fatalf("got %q, want nil", err.Error())
+			}
+
+			if err != nil && !strings.Contains(err.Error(), tc.wantErrMsg) {
+				t.Fatalf("got %q, should contain %q", err, tc.wantErrMsg)
 			}
 		})
 	}
