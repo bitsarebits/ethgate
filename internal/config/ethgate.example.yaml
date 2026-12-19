@@ -1,0 +1,41 @@
+# ethgate example configuration (Phase 1 — single upstream)
+#
+# Usage:
+#   ethgate -config ./configs/ethgate.example.yaml
+#
+# Precedence: ETHGATE_* environment variables > YAML file > built-in defaults.
+# Do not commit real API keys; override upstream.url with ETHGATE_UPSTREAM_URL.
+
+server:
+  # TCP address to bind (env: ETHGATE_SERVER_LISTEN_ADDR, default: ":8080")
+  listen_addr: ":8080"
+
+  # Max time to drain in-flight requests on SIGINT/SIGTERM
+  # (env: ETHGATE_SERVER_SHUTDOWN_TIMEOUT, default: 10s)
+  shutdown_timeout: 10s
+
+  # Structured log level: debug | info | warn | error
+  # (env: ETHGATE_SERVER_LOG_LEVEL, default: "info")
+  log_level: "info"
+
+proxy:
+  # Max incoming JSON-RPC HTTP request body size in bytes
+  # (env: ETHGATE_PROXY_MAX_BODY_BYTES, default: 1048576 / 1 MiB)
+  max_body_bytes: 1048576
+
+upstream:
+  # Required Ethereum JSON-RPC HTTP/HTTPS endpoint
+  # (env: ETHGATE_UPSTREAM_URL)
+  url: "https://eth-sepolia.g.alchemy.com/v2/YOUR_API_KEY"
+
+  # Optional display label for logs and errors; defaults to URL host if omitted
+  # (env: ETHGATE_UPSTREAM_NAME)
+  name: "sepolia-primary"
+
+  # Per-request upstream HTTP timeout
+  # (env: ETHGATE_UPSTREAM_TIMEOUT, default: 10s)
+  timeout: 10s
+
+  # Max upstream HTTP response body size in bytes
+  # (env: ETHGATE_UPSTREAM_MAX_RESPONSE_BYTES, default: 10485760 / 10 MiB)
+  max_response_bytes: 10485760
