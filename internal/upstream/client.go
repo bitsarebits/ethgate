@@ -51,6 +51,11 @@ type Client struct {
 	maxResponseBytes int64
 }
 
+// Name returns the client label
+func (c *Client) Name() string {
+	return c.label
+}
+
 // Error implements the standard error interface.
 func (e *HTTPStatusError) Error() string {
 	if e.Message == "" {

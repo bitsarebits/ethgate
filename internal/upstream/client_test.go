@@ -637,6 +637,34 @@ func TestForward_ResponseBodyAndPayloadErrors(t *testing.T) {
 	}
 }
 
+func TestClient_Name(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		name string
+		want string
+	}{
+		"name provided": {
+			name: "Mock",
+			want: "Mock",
+		},
+		"empty name": {
+			name: "",
+			want: "example.com",
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := newTestClient(t, upstream.Config{URL: "https://example.com/v2/secret", Name: tc.name})
+			if c.Name() != tc.want {
+				t.Fatalf("get name: got %q, want %q", c.Name(), tc.want)
+			}
+		})
+	}
+}
+
 func baseRequest() *rpc.Request {
 	return &rpc.Request{
 		JSONRPC: "2.0",
