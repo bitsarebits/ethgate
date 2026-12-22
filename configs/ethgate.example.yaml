@@ -1,4 +1,4 @@
-# ethgate example configuration (Phase 1 — single upstream)
+# ethgate example configuration
 #
 # Usage:
 #   ethgate -config ./configs/ethgate.example.yaml
