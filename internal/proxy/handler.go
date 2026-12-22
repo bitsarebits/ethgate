@@ -25,7 +25,8 @@ type Handler struct {
 	maxBodyBytes int64
 }
 
-const DefaultMaxBodyBytes = 1024 * 1024 // 1 MiB
+// DefaultMaxBodyBytes is the default maximum incoming JSON-RPC HTTP request body size (1 MiB).
+const DefaultMaxBodyBytes = 1024 * 1024
 
 // NewHandler constructs a Handler with safe defaults for logger and maxBodyBytes.
 // It returns an error if forwarder is nil.
@@ -103,6 +104,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	resp, err := h.forwarder.Forward(r.Context(), &req)
 	if err != nil {
+		if errors.Is(r.Context().Err(), context.Canceled) {
+			h.logger.Debug("client request canceled", "method", req.Method, "err", r.Context().Err())
+			return
+		}
 		h.logger.Error("upstream request failed", "method", req.Method, "err", err)
 		h.writeRPCError(w, req.ID, buildRPCError(rpc.CodeUpstreamUnavailable))
 		return
