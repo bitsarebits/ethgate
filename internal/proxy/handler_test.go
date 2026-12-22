@@ -1,6 +1,7 @@
 package proxy_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -308,6 +309,22 @@ func TestServeHTTP(t *testing.T) {
 			wantID:      `"1"`,
 			wantMsg:     rpc.StatusText(rpc.CodeInternalError),
 		},
+		"JSON-RPC batch array rejected": {
+			body:        `[{"jsonrpc": "2.0", "method": "eth_blockNumber", "id": 1}]`,
+			forwardFn:   nil,
+			wantCalls:   0,
+			wantErrCode: rpc.CodeInvalidRequest,
+			wantID:      "null",
+			wantMsg:     rpc.StatusText(rpc.CodeInvalidRequest),
+		},
+		"Empty batch array rejected": {
+			body:        `[]`,
+			forwardFn:   nil,
+			wantCalls:   0,
+			wantErrCode: rpc.CodeInvalidRequest,
+			wantID:      "null",
+			wantMsg:     rpc.StatusText(rpc.CodeInvalidRequest),
+		},
 	}
 
 	for name, tc := range tableJSONRPC {
@@ -472,6 +489,73 @@ func TestServeHTTP(t *testing.T) {
 
 		if got := rec.Header().Get("Content-Type"); got != "text/plain; charset=utf-8" {
 			t.Fatalf("response Content-Type: got %q, want %q", got, "text/plain; charset=utf-8")
+		}
+	})
+
+	t.Run("Upstream JSON-RPC error passed through verbatim", func(t *testing.T) {
+		t.Parallel()
+		forwarder := &stubForwarder{
+			forwardFn: func(_ context.Context, _ *rpc.Request) (*rpc.Response, error) {
+				return &rpc.Response{
+					JSONRPC: "2.0",
+					Error: &rpc.RPCError{
+						Code:    -32000,
+						Message: "execution reverted",
+						Data:    json.RawMessage(`"0x08c379a0"`),
+					},
+					ID: json.RawMessage(`"1"`),
+				}, nil
+			},
+		}
+		h := newTestHandler(t, forwarder, proxy.DefaultMaxBodyBytes)
+		rec := doPost(t, h, baseBody)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("HTTP Code: got %d, want %d", rec.Code, http.StatusOK)
+		}
+
+		var resp rpc.Response
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("JSON unmarshal failed: %v", err)
+		}
+		if resp.Error == nil {
+			t.Fatalf("expected non-nil RPC error, got %+v", resp)
+		}
+		if resp.Error.Code != -32000 || resp.Error.Message != "execution reverted" || string(resp.Error.Data) != `"0x08c379a0"` {
+			t.Fatalf("upstream RPC error altered: got %+v", resp.Error)
+		}
+		if string(resp.ID) != `"1"` {
+			t.Fatalf("Response ID: got %q, want %q", string(resp.ID), `"1"`)
+		}
+	})
+
+	t.Run("Client context cancellation suppresses error log and response", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithCancel(context.Background())
+		forwarder := &stubForwarder{
+			forwardFn: func(reqCtx context.Context, _ *rpc.Request) (*rpc.Response, error) {
+				cancel()
+				return nil, reqCtx.Err()
+			},
+		}
+
+		var logBuf bytes.Buffer
+		logger := slog.New(slog.NewJSONHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelError}))
+		h, err := proxy.NewHandler(forwarder, logger, proxy.DefaultMaxBodyBytes)
+		if err != nil {
+			t.Fatalf("NewHandler() unexpected error: %v", err)
+		}
+
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/", strings.NewReader(baseBody))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+
+		if rec.Body.Len() != 0 {
+			t.Fatalf("expected empty body on client cancel, got %q", rec.Body.String())
+		}
+		if logBuf.Len() != 0 {
+			t.Fatalf("expected no error logs on client cancel, got %q", logBuf.String())
 		}
 	})
 }

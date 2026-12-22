@@ -19,4 +19,4 @@ lint:
 	golangci-lint run
 
 clean:
-	rm -rd bin/
+	rm -rf bin/

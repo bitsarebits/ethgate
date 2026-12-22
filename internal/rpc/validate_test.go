@@ -168,6 +168,15 @@ func TestValidateRequests(t *testing.T) {
 			},
 			wantErrCode: rpc.CodeInvalidRequest,
 		},
+		"Malformed array params": {
+			request: rpc.Request{
+				JSONRPC: "2.0",
+				Method:  "mock",
+				Params:  json.RawMessage("[invalid"),
+				ID:      json.RawMessage("1"),
+			},
+			wantErrCode: rpc.CodeInvalidRequest,
+		},
 	}
 
 	for name, tc := range tests {
@@ -483,6 +492,30 @@ func TestIsValidID(t *testing.T) {
 		},
 		"Boolean false ID": {
 			id:   json.RawMessage("false"),
+			want: false,
+		},
+		"Negative number ID": {
+			id:   json.RawMessage("-1"),
+			want: true,
+		},
+		"Empty string ID": {
+			id:   json.RawMessage(`""`),
+			want: true,
+		},
+		"Non-JSON token ID": {
+			id:   json.RawMessage("mock"),
+			want: false,
+		},
+		"Unclosed string ID": {
+			id:   json.RawMessage(`"abc`),
+			want: false,
+		},
+		"Trailing garbage ID": {
+			id:   json.RawMessage("123abc"),
+			want: false,
+		},
+		"Invalid null-like ID": {
+			id:   json.RawMessage("nullx"),
 			want: false,
 		},
 	}

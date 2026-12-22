@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -65,25 +66,37 @@ func run(args []string, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+	defer client.CloseIdleConnections()
 
 	proxyHandler, err := proxy.NewHandler(client, logger, cfg.Proxy.MaxBodyBytes)
 	if err != nil {
 		return err
 	}
 
+	// enforces the POST / contract strictly (returning 404 on /unknown),
+	// keeps proxy.Handler's 405 + Allow: POST behavior on GET /
+	mux := http.NewServeMux()
+	mux.Handle("/{$}", proxyHandler)
+
 	httpServer := &http.Server{
 		Addr:              cfg.Server.ListenAddr,
-		Handler:           proxyHandler,
+		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
 		IdleTimeout:       60 * time.Second,
 		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelError),
+	}
+
+	ln, err := net.Listen("tcp", cfg.Server.ListenAddr)
+	if err != nil {
+		return fmt.Errorf("listen %s: %w", cfg.Server.ListenAddr, err)
 	}
 
 	sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	logger.Info("starting http server",
-		"listen_addr", httpServer.Addr,
+		"listen_addr", ln.Addr().String(),
 		"log_level", strings.ToLower(slogLevel.String()),
 		"shutdown_timeout", cfg.Server.ShutdownTimeout.String(),
 		"max_body_bytes", cfg.Proxy.MaxBodyBytes,
@@ -91,9 +104,10 @@ func run(args []string, stderr io.Writer) error {
 		"upstream_max_response_bytes", cfg.Upstream.MaxResponseBytes,
 		"upstream_name", client.Name(),
 	)
+
 	doneCh := make(chan error, 1)
 	go func() {
-		doneCh <- httpServer.ListenAndServe()
+		doneCh <- httpServer.Serve(ln)
 	}()
 
 	select {
@@ -107,10 +121,21 @@ func run(args []string, stderr io.Writer) error {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.Server.ShutdownTimeout)
 		defer cancel()
 		stop()
+
 		if err := httpServer.Shutdown(shutdownCtx); err != nil {
 			logger.Error("shutdown failed", "err", err)
+			_ = httpServer.Close()
+			if serveErr := <-doneCh; serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+				logger.Error("http server failed during shutdown", "err", serveErr)
+			}
 			return fmt.Errorf("shutdown failed: %w", err)
 		}
+
+		if err := <-doneCh; err != nil && !errors.Is(err, http.ErrServerClosed) {
+			logger.Error("http server failed during shutdown", "err", err)
+			return fmt.Errorf("http server failed: %w", err)
+		}
+
 		logger.Info("http server stopped")
 	}
 

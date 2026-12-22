@@ -65,7 +65,7 @@ func (r *Request) Validate() error {
 	}
 
 	params := bytes.TrimSpace(r.Params)
-	if len(params) > 0 && params[0] != '[' && params[0] != '{' {
+	if len(params) > 0 && (!json.Valid(params) || (params[0] != '[' && params[0] != '{')) {
 		return &RPCError{Code: CodeInvalidRequest, Message: "params must be an array or object"}
 	}
 
@@ -107,8 +107,13 @@ func validateID(id json.RawMessage) string {
 	if len(id) == 0 {
 		return "missing id"
 	}
-	if id[0] == '{' || id[0] == '[' || id[0] == 't' || id[0] == 'f' {
+	if !json.Valid(id) {
+		return "invalid id"
+	}
+	switch id[0] {
+	case '"', 'n', '-', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9':
+		return ""
+	default:
 		return "invalid id type"
 	}
-	return ""
 }

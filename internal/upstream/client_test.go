@@ -62,7 +62,7 @@ func TestNewClient(t *testing.T) {
 		},
 		"Empty URL": {
 			cfg:         upstream.Config{URL: ""},
-			wantErrPart: "only http and https",
+			wantErrPart: "must not be empty",
 		},
 		"Invalid URL syntax redacts secret": {
 			cfg:          upstream.Config{URL: "https://example.com/\x7f/SUPER_SECRET_KEY"},
@@ -663,6 +663,83 @@ func TestClient_Name(t *testing.T) {
 			}
 		})
 	}
+}
+
+type spyRoundTripper struct {
+	closeIdleCalls atomic.Int32
+}
+
+func (s *spyRoundTripper) RoundTrip(_ *http.Request) (*http.Response, error) {
+	return nil, errors.New("unexpected round trip")
+}
+
+func (s *spyRoundTripper) CloseIdleConnections() {
+	s.closeIdleCalls.Add(1)
+}
+
+func TestParseURL(t *testing.T) {
+	t.Parallel()
+
+	u, err := upstream.ParseURL("https://eth-sepolia.example.com:8545/v2/key")
+	if err != nil {
+		t.Fatalf("ParseURL() unexpected error: %v", err)
+	}
+	if u.Host != "eth-sepolia.example.com:8545" {
+		t.Fatalf("u.Host = %q, want %q", u.Host, "eth-sepolia.example.com:8545")
+	}
+
+	if _, err := upstream.ParseURL("https://example.com/\x7f/SECRET_KEY"); err == nil {
+		t.Fatal("ParseURL(invalid) returned nil error")
+	} else if strings.Contains(err.Error(), "SECRET_KEY") {
+		t.Fatalf("error %q leaked secret", err.Error())
+	}
+}
+
+func TestClient_CloseIdleConnections(t *testing.T) {
+	t.Parallel()
+
+	t.Run("Owned HTTPClient closes idle connections cleanly and stays usable", func(t *testing.T) {
+		t.Parallel()
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","result":"0x1","id":"1"}`))
+		}))
+		defer srv.Close()
+
+		c := newTestClient(t, upstream.Config{URL: srv.URL, Name: "owned-node"})
+		if _, err := c.Forward(context.Background(), baseRequest()); err != nil {
+			t.Fatalf("initial Forward() failed: %v", err)
+		}
+
+		c.CloseIdleConnections()
+		c.CloseIdleConnections() // idempotent
+
+		if _, err := c.Forward(context.Background(), baseRequest()); err != nil {
+			t.Fatalf("Forward() after CloseIdleConnections() failed: %v", err)
+		}
+	})
+
+	t.Run("Caller-injected HTTPClient is not closed", func(t *testing.T) {
+		t.Parallel()
+		rt := &spyRoundTripper{}
+		customClient := &http.Client{Transport: rt}
+
+		c := newTestClient(t, upstream.Config{
+			URL:        "https://example.com/v2/key",
+			Name:       "injected-node",
+			HTTPClient: customClient,
+		})
+
+		c.CloseIdleConnections()
+		if got := rt.closeIdleCalls.Load(); got != 0 {
+			t.Fatalf("injected transport CloseIdleConnections calls = %d, want 0", got)
+		}
+
+		// Sanity-check that the spy hook works when the caller closes it directly.
+		customClient.CloseIdleConnections()
+		if got := rt.closeIdleCalls.Load(); got != 1 {
+			t.Fatalf("direct CloseIdleConnections calls = %d, want 1", got)
+		}
+	})
 }
 
 func baseRequest() *rpc.Request {

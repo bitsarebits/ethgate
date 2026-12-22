@@ -3,3 +3,6 @@ bin/
 /ethgate-cli
 *.out
 .env
+
+configs/ethgate.yaml
+*.local.yaml

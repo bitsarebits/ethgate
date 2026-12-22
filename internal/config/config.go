@@ -7,7 +7,6 @@ import (
 	"io"
 	"log/slog"
 	"net"
-	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -193,32 +192,8 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("config: max body bytes: %d: must be greater than zero", c.Proxy.MaxBodyBytes)
 	}
 
-	if c.Upstream.URL == "" {
-		return errors.New("config: upstream.url: must not be empty")
-	}
-
-	u, err := url.Parse(c.Upstream.URL)
-	if err != nil {
-		if urlErr, ok := errors.AsType[*url.Error](err); ok {
-			return fmt.Errorf("config: invalid url: %w", urlErr.Err)
-		}
-		return errors.New("config: invalid url")
-	}
-
-	if u.Scheme != "http" && u.Scheme != "https" {
-		return fmt.Errorf("config: upstream: only http and https accepted: got %q", u.Scheme)
-	}
-
-	if u.Hostname() == "" {
-		return errors.New("config: hostname missing")
-	}
-
-	if u.Fragment != "" {
-		return errors.New("config: fragment must be empty")
-	}
-
-	if u.User != nil {
-		return errors.New("config: user must be empty")
+	if _, err := upstream.ParseURL(c.Upstream.URL); err != nil {
+		return fmt.Errorf("config: upstream.url: %w", err)
 	}
 
 	if c.Upstream.Timeout <= 0 {

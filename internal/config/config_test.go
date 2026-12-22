@@ -353,6 +353,22 @@ func TestLoadWithEnv_EnvParseErrors(t *testing.T) {
 	}
 }
 
+func TestLoadWithEnv_ExampleConfig(t *testing.T) {
+	t.Parallel()
+
+	examplePath := filepath.Join("..", "..", "configs", "ethgate.example.yaml")
+	cfg, err := config.LoadWithEnv(examplePath, envLookup(nil))
+	if err != nil {
+		t.Fatalf("LoadWithEnv(%q) unexpected error: %v", examplePath, err)
+	}
+	if cfg.Server.ListenAddr != ":8080" {
+		t.Fatalf("Server.ListenAddr = %q, want %q", cfg.Server.ListenAddr, ":8080")
+	}
+	if cfg.Upstream.Name != "sepolia-primary" {
+		t.Fatalf("Upstream.Name = %q, want %q", cfg.Upstream.Name, "sepolia-primary")
+	}
+}
+
 func TestLoad_UsesProcessEnv(t *testing.T) {
 	t.Setenv("ETHGATE_UPSTREAM_URL", "https://process-env.example.com")
 	t.Setenv("ETHGATE_SERVER_LOG_LEVEL", "debug")
