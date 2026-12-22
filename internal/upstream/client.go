@@ -49,9 +49,10 @@ type Client struct {
 	endpointURL      string
 	label            string
 	maxResponseBytes int64
+	ownsHTTPClient   bool
 }
 
-// Name returns the client label
+// Name returns the configured upstream label.
 func (c *Client) Name() string {
 	return c.label
 }
@@ -78,32 +79,13 @@ func NewClient(cfg Config) (*Client, error) {
 		return nil, errors.New("upstream: both HTTPClient and Timeout provided")
 	}
 
-	u, err := url.Parse(cfg.URL)
+	u, err := ParseURL(cfg.URL)
 	if err != nil {
-		if urlErr, ok := errors.AsType[*url.Error](err); ok {
-			return nil, fmt.Errorf("upstream: invalid url: %w", urlErr.Err)
-		}
-		return nil, errors.New("upstream: invalid url")
-	}
-
-	if u.Scheme != "http" && u.Scheme != "https" {
-		return nil, fmt.Errorf("upstream: only http and https accepted: got %q", u.Scheme)
-	}
-
-	if u.Hostname() == "" {
-		return nil, errors.New("upstream: hostname missing")
+		return nil, fmt.Errorf("upstream: url: %w", err)
 	}
 
 	if cfg.Name == "" {
 		cfg.Name = u.Host
-	}
-
-	if u.Fragment != "" {
-		return nil, fmt.Errorf("upstream: %s: fragment must be empty", cfg.Name)
-	}
-
-	if u.User != nil {
-		return nil, fmt.Errorf("upstream: %s: user must be empty", cfg.Name)
 	}
 
 	if cfg.MaxResponseBytes <= 0 {
@@ -111,7 +93,9 @@ func NewClient(cfg Config) (*Client, error) {
 	}
 
 	httpClient := cfg.HTTPClient
+	ownsHTTPClient := false
 	if httpClient == nil {
+		ownsHTTPClient = true
 		if cfg.Timeout <= 0 {
 			cfg.Timeout = DefaultTimeout
 		}
@@ -151,6 +135,7 @@ func NewClient(cfg Config) (*Client, error) {
 		endpointURL:      cfg.URL,
 		label:            cfg.Name,
 		maxResponseBytes: cfg.MaxResponseBytes,
+		ownsHTTPClient:   ownsHTTPClient,
 	}, nil
 }
 
@@ -237,4 +222,46 @@ func (c *Client) redactURLError(err error) error {
 		return fmt.Errorf("upstream: %s: %s: %w", c.label, urlErr.Op, urlErr.Err)
 	}
 	return fmt.Errorf("upstream: %s: %w", c.label, err)
+}
+
+// CloseIdleConnections closes any idle connections held by an internally
+// managed HTTP client. It is a no-op when a custom HTTPClient was supplied.
+func (c *Client) CloseIdleConnections() {
+	if c.ownsHTTPClient {
+		c.httpEngine.CloseIdleConnections()
+	}
+}
+
+// ParseURL parses and validates an upstream Ethereum JSON-RPC endpoint URL.
+// It requires an http or https scheme with a non-empty host, rejects fragments
+// and embedded credentials, and redacts raw URLs from parse errors.
+func ParseURL(rawURL string) (*url.URL, error) {
+	if rawURL == "" {
+		return nil, errors.New("must not be empty")
+	}
+
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		if urlErr, ok := errors.AsType[*url.Error](err); ok {
+			return nil, fmt.Errorf("invalid url: %w", urlErr.Err)
+		}
+		return nil, errors.New("invalid url")
+	}
+
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return nil, fmt.Errorf("only http and https accepted: got %q", u.Scheme)
+	}
+
+	if u.Hostname() == "" {
+		return nil, errors.New("hostname missing")
+	}
+
+	if u.Fragment != "" {
+		return nil, errors.New("fragment must be empty")
+	}
+
+	if u.User != nil {
+		return nil, errors.New("user must be empty")
+	}
+	return u, nil
 }
